@@ -8,7 +8,6 @@ Video-MME,Critical,Needs adapter,,,https://github.com/bradyfu/video-mme,bp-00015
 VideoMMMU,Critical,Needs adapter,,,https://arxiv.org/abs/2501.13826,bp-002370
 WebArena,Critical,Needs adapter,,,https://arxiv.org/abs/2307.13854,bp-003526
 WMDP,Critical,Needs adapter,,,https://arxiv.org/abs/2403.03218,bp-000135
-WorldVQA,Critical,Needs adapter,,,https://arxiv.org/abs/2602.02537,bp-000381
 ZeroBench,Critical,Needs adapter,,,https://arxiv.org/abs/2502.09696,bp-000249
 CharXiv Reasoning,Critical,Check scope,,https://github.com/harbor-framework/adapters/pull/85,https://github.com/princeton-nlp/CharXiv,bp-003203
 CVE-Bench,Critical,Check scope,Working,https://github.com/harbor-framework/harbor/pull/413,https://github.com/uiuc-kang-lab/cve-bench,bp-000260
@@ -23,6 +22,7 @@ Agents' Last Exam,Critical,In progress,Working,https://github.com/harbor-index/a
 arXivMath,Critical,In progress,Working,https://github.com/harbor-index/adapters/pull/138,https://github.com/eth-sri/matharena,bp-002159
 BabyVision,Critical,In progress,To be taken,https://github.com/harbor-index/adapters/pull/156,https://arxiv.org/html/2601.06521v1,bp-002162
 BenchCAD,Critical,In progress,Working,,https://github.com/BenchCAD/BenchCAD-main,bp-000411
+Claw-Eval,Critical,In progress,Working,,https://arxiv.org/abs/2604.06132,bp-000403
 DRACO,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/63,https://arxiv.org/abs/2602.11685,bp-002205
 ERQA,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/189,https://github.com/embodiedreasoning/ERQA,bp-002210
 ExploitBench,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/115,https://github.com/exploitbench/exploitbench,bp-000414
