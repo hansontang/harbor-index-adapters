@@ -1,85 +1,81 @@
 # Reviewing an adapter PR
 
-As a reviewer, you check that the adapter gives the agent the same task and grades it by the same rules as the original benchmark. Even a small difference can change what a score means. If a grader times out and Harbor records a zero, for example, a failed run looks like a wrong answer. Show the author where the two versions differ and how that affects the result.
+As a reviewer, you’re helping us check that the adapter gives the agent the same task and grades it by the same rules as the original benchmark. If the agent gets different inputs or the grader scores the same answer differently, we’d like to catch that before the adapter contributor spends time and money running parity.
 
-Start with the bot report. Follow one task from its inputs to its score, then try the reference solution and a known wrong answer. Once you and the author agree on the parity experiment, the author will run it. Check the reported scores against the run logs and flag anything that still needs a decision before merge.
+## Step 1. Find a PR to review
 
-Everyone reviewing the PR should read the task instructions, adapter README, parity notes, and linked reproduction instructions.
+If you’re looking for a PR to review, [these adapters still need reviewers](https://github.com/search?q=repo%3Aharbor-index%2Fadapters+repo%3Aharbor-framework%2Fadapters+is%3Apr+is%3Aopen+draft%3Afalse+label%3A%221+reviewer+needed%22%2C%222+reviewers+needed%22%2C%223+reviewers+needed%22&type=pullrequests). Once the PR passes structural validation, read the adapter README and the task instructions. Take a look at the bot report and the discussion to see what others have already checked.
 
-Track each incoming PR, including WIPs, in the review tracker. Record the PR, benchmark, stage, reviewers, reviewed commit, evidence links, and who owns the next action. Update the row when the PR changes hands.
+<details>
+<summary>Where should I start?</summary>
 
-## How to write review comments
+If the bot report is missing or out of date, ask someone with access to run `/review-adapter`. If the original benchmark grades some tasks by exact match and sends others to a judge, try one of each. The bot’s coverage table can help you find examples. If the benchmark authors kept the expected answers or tests private, check that the agent can’t see them in Harbor either.
 
-Before posting, read the existing discussion. If someone has already raised the same issue, reply there with any new evidence or a correction. If you verified a fix, say which commit you checked and what changed. Keep the example short and explain how it affects the result.
+See [how to read the bot report](review-tasks.md#the-bot-report) and [what to compare with upstream](review-tasks.md#comparing-a-task-with-upstream).
 
-**Long quotes must be linked.** Quote at most two short lines in a review or reply. For anything longer, link directly to the original comment, code at the reviewed commit, or run log and summarize the relevant point in your own words.
+</details>
 
-**AI-assisted review comments must be easy to understand on the first read.** If you use AI to draft a comment, say how you used it. Before posting, verify each finding and make sure you can explain it yourself. Cut boilerplate and repetition. Rewrite vague or jargon-heavy passages so the author can tell what you found, why it matters, and what to do next.
+## Step 2. Check a task and its score
 
-If you ask an agent to help phrase a comment, point it to the optional [review comment skill](../skills/write-review-comment/SKILL.md).
+Pick a task and follow it from the instructions the agent sees to the score it gets. Does the agent have the same information and tools it would have in the original benchmark?
 
-## 1. Check structural validation and read the bot report
+Run the oracle solution to check that the grader accepts a correct answer. A grader that gives every answer full credit would pass that check too. Try making a mistake that would cost you points in the original benchmark. Does the score go down in Harbor?
 
-Start the code review once structural validation passes. If the report is missing or out of date, ask someone with access to run `/review-adapter`. Read the report and coverage table, including which revision and files the bot checked. A pre-parity review can identify changes the author should make before spending time on an experiment. A post-parity review should also cover the results and artifacts in step 5. Follow each finding back to the code. Check the author's fix or explain in the thread why the finding does not apply.
+<details>
+<summary>How do I come up with a wrong answer?</summary>
 
-If validation fails, let the author know which files are missing or formatted incorrectly and ask for another check after the fix. If only the parity results are missing, you can start steps 2 and 3 and help the author plan the experiment. Keep parity open in the tracker until you have reviewed the results on the final revision.
+Start with the answer the oracle submitted. Keep the format the same and change one thing you know the grader should catch. For example, if the task asks for an exact count and the correct answer is 12, submit 13. If the task gives partial credit, work out how many points that change should cost.
 
-## 2. Compare the adapter with upstream
+Check the trial log, too. If the grader timed out and Harbor recorded a zero, you still don’t know whether it caught the mistake.
 
-Start with the adapter README. Check how many upstream tasks the adapter includes and why any were left out. Look for changes to the prompts, tools, or environment and the author’s explanation of how they might affect the result. If you have to guess how a task works, ask the author to clarify it here.
+See [how to run the checks and record the results](review-tasks.md#running-the-oracle) and [what to do if the generated tasks differ from the dataset](review-tasks.md#checking-the-dataset).
 
-Use the bot’s coverage table to choose a generated task and follow it back to the upstream commit the author pinned. Compare how the task is set up on both sides, how the agent runs it, and how its submission is graded. If the bot skipped a path or flagged a difference, check a task that takes that path.
+</details>
 
-- **Task setup.** Check that the upstream task ID maps to the right split, prompt, input files, and starting state. Compare the tools, turn or time limits, and what the agent has to submit. Can the agent do the same work with the same information? Check that reference answers and grading inputs stay private where upstream keeps them private.
-- **Agent and oracle.** Trace what reaches the grader when the agent finishes, stops early, or fails. Then check what `solution/solve.sh` does, if the task has one. If upstream uses its script to generate a conversation and Harbor uses a separate agent for that, follow the agent instead. Compare the inputs and stopping rules on both sides. Check that the verifier receives the same kind of submission.
-- **Environment.** Inspect the generated task and its startup code. Check that the files, dependencies, and services are available where the agent expects them. If the adapter simulates a service, follow one interaction the task depends on. For example, if upstream asks the agent to retry a failed request, check that the simulated service returns the same error and enforces the same wait. Suppose the adapter isolates a task that has unrestricted network access upstream. Can the agent still reach everything it needs? Ask the author to explain the change and any effect on the comparison in the README.
-- **Verifier.** Follow the agent's submission into the grading program. Compare the criteria, weights, partial credit, and failure handling with the upstream rubric. Where upstream distinguishes a wrong answer from a judge or service outage, check both cases. Can you tell from the trial record whether the answer earned zero or grading never finished? If the bot flags a way to earn credit without doing the task, check whether the agent actually has the access the finding assumes. Also look for grading inputs or rewards the bot may have missed.
-- **Separate verifier.** New tasks should use a separate verifier on the [latest stable Harbor release](https://github.com/harbor-framework/harbor/releases/latest). Check which files and state actually reach the grader. If scoring depends on live state, ask how the adapter preserves it and agree on any exception with a maintainer.
-- **Readability.** Read the instructions and README as someone running the adapter for the first time. Find the command to run, the dataset revision, and any changes from upstream. Check which tasks, agents, and judges each result covers. If the oracle ran on a subset, the results table should show how many tasks it covered out of the full dataset.
+## Step 3. Review the parity experiment
 
-An agent can help you locate upstream code, summarize a diff, explain how the code works, or trace an artifact back to its source. Open the relevant files yourself and check what the adapter does. If something looks wrong in the task setup, environment, or grading, give the author a task ID or a small example. Explain in your own words what upstream does in that case, what you saw in Harbor, and what result would show the fix worked.
+For parity, the adapter contributor runs the same agent on the same tasks in Harbor and in the original benchmark. Before the contributor requests an API key, ask them to confirm the plan with at least one core team member. Plan for at least three runs on each side and discuss any exceptions with the core team before starting.
 
-## 3. Generate tasks and run the oracle
+<details>
+<summary>What should we agree on before the runs start?</summary>
 
-Compare the generated task IDs and file contents with the pinned dataset PR or registry revision. If CI compared the full dataset, check that it used the commits under review and look through the diff for missing, extra, or changed files. If you still need a comparison for those commits, you can ask the author for the diff or run the comparison yourself. If there’s no dataset revision to compare yet, leave that check open.
+If the full benchmark is expensive to run, the contributor can propose a representative subset and explain how they picked it. Agree on the task IDs or sampling seed and [which settings to use on both sides](review-parity.md#planning-the-runs) in the PR.
 
-If the author generated the uploaded dataset with an older adapter commit, check where that commit is documented and whether the changes since then explain the diff. If the reviewed commit generates the right tasks, ask the author to refresh the outdated dataset. If you see the same problem in a freshly generated task, fix the adapter first.
+</details>
 
-For your own sanity check, use the author’s documented command to generate **one to five tasks** from the reviewed commit in an empty directory. Run the reference solution on those tasks with the latest stable Harbor CLI. Pick a typical task and, if the benchmark has one, a task that uses a different grader or takes a path the bot flagged. On one of those same tasks, also try a known wrong answer. Do both scores make sense under the upstream rubric? Record the total dataset size, the task IDs, and why you picked them.
+Once the results are in, read the parity notes and check the scores against the run logs. If there’s a gap, it helps to look at a task the agent solved on one side but missed on the other.
 
-Inspect each trial’s reward and errors against its expected score, including any benchmark-specific [oracle exceptions](adapters.mdx#broken-oracles-in-the-original-benchmark). Record the command, revisions, Harbor version, expected and observed scores, terminal screenshot, and raw job logs.
+<details>
+<summary>What if the scores don’t match?</summary>
 
-For coverage beyond your sample, check the [author’s oracle evidence](adapters.mdx#after-oracle-passes) and the CI summary when available. Confirm the number of tasks graded and which judge was used. Label any subset or upstream exception next to the score. If a run stopped early, record how many tasks went ungraded. Ask for any missing evidence before signing off.
+Did the agent get the same prompt and tools? Did both sides count failed attempts and retries the same way? Check [the saved runs](review-parity.md#where-to-find-the-evidence) and [how the scores were calculated](review-parity.md#checking-the-scores).
 
-## 4. Agree on scope, then have the author run parity
+If only the grader changed, the contributor may be able to [regrade the saved submissions](review-parity.md#regrading-or-rerunning) without paying for another run.
 
-If a reference answer gets a lower score than you expected, note the task ID and both scores. If the problem is in the adapter, fix it and rerun the affected tasks. If a reference solution is already broken upstream or an external limitation remains, discuss it with a maintainer. Agree on which tasks the adapter supports, which will be included in parity, and how the README will explain any exclusions.
+</details>
 
-Before the author runs parity, agree in the PR on the task IDs or sampling seed, upstream and Harbor revisions, agent, model, prompts, tools, judge, repetitions, budget, and metric. Apply the same settings on both sides. If failed attempts or retries come up during the run, agree with the author on how to count them, keep the original attempts, and use the same rule on both sides. If the author also tries a CLI agent such as Codex only on Harbor, give that result its own row. A comparison with upstream needs a run of the same agent there.
+## Step 4. Leave feedback and check the fixes
 
-After the run, the author should link the evidence in the adapter PR.
+If something looks off, give the adapter contributor a task ID and explain what you expected to happen and what you saw instead. If someone’s already raised the issue, please follow up in that thread with anything you have to add.
 
-- **Hugging Face.** Upload the run config, upstream and Harbor run outputs, oracle outputs, and per-run result JSONs in the [documented directory layout](adapters.mdx#step-7-upload-parity-results). Keep the original submissions, agent execution logs, and per-task grades so a reviewer can follow one result end to end. Open or update a dataset PR on [harborframework/parity-experiments](https://huggingface.co/datasets/harborframework/parity-experiments). If the full logs or submissions live in the author's fork, include a link to that exact revision in the dataset PR.
-- **Adapter PR.** Under `src/<adapter-name>/`, record benchmark and coverage metadata in `adapter_metadata.json`. Put experiment settings, raw run scores, metrics, and the Hugging Face PR URL (`parity_pr`) in `parity_experiment.json`. Summarize both sides in the README table and link the dataset and parity PRs. See the [results schema](adapters.mdx#step-6-record-parity-results).
+If you use AI, say how you used it. Verify each finding yourself and make sure the contributor can understand your comment on the first read.
 
-## 5. Verify the reported scores
+<details>
+<summary>How much detail should I include in a comment?</summary>
 
-Open the artifacts for both sides and match task IDs, attempts, and denominators to the agreed scope. Verify the README and JSON numbers against the raw run scores. Check the mean, sample standard error (SEM), and whether the two run-score ranges overlap. You can use an agent to recompute a run's score from its individual task records, especially if a total or denominator looks wrong. Investigate material gaps using the [parity diagnostics](../skills/review-adapter/references/parity-diagnostics.md).
+A short follow-up is often enough. For example, “I reran task 42 after your fix. The grader picks up the answer file now, but I still get full credit if I change the count from 12 to 13.”
 
-Matched parity requires at least two runs per side, preferably three or more. If only one run is available, for example from an upstream paper or a pilot, label it with its score and “SEM unavailable.” Ask for the remaining runs before signing off on parity.
+Quote at most two short lines. For anything longer, link to the original. See [how to write a review comment](review-comments.md). If you’re working with an agent, you can give it the [review comment skill](../skills/write-review-comment/SKILL.md).
 
-If the author changes the verifier after parity has run, first check whether the agent saw the same task and whether the saved submissions contain everything the updated verifier needs. If only grading changed and you have what you need, you can regrade the saved submissions and update the results. If the prompt, tools, or agent-visible environment changed, or a required piece of state was lost, rerun the affected tasks with the agent.
+Repeated instances of spamming, posting duplicate comments, or submitting low-quality reviews may affect your eligibility for co-authorship. The core team may remove or fold comments or restrict a reviewer’s access to the repository if it detects such behavior.
 
-## 6. Final review and merge
+</details>
 
-Once three distinct community reviewers have approved and there are no outstanding requests for changes, a core reviewer should make the final call. See the [review labels](../REVIEW_LABELS.md) for how approvals are counted.
+Before approving, check that the fixes work and the results still apply to the latest commit. Could you reproduce a result from the README and the linked instructions? Once three different community reviewers have approved and no requests for changes remain open, a core reviewer makes the final call.
 
-Check which commits the approvals and runs cover. If the author has pushed changes since then, follow the diff and revisit the affected checks. A README typo alone shouldn’t require another run.
+<details>
+<summary>Who handles the final review?</summary>
 
-- **Does the adapter do what upstream asks?** Pick a representative task and compare its setup and grading with upstream. Revisit any discrepancy reviewers flagged and check the fix or agreed scope. Confirm that structural validation passed and each bot and human finding has been addressed, including any way the agent could receive credit without completing the task.
-- **Did the reference answer and the wrong answer get the scores you expected?** Open the trial records for a reference answer and a known wrong answer. Compare expected and observed scores. Check the dataset revision, the number of tasks run, and the IDs and explanations for any exceptions.
-- **Do the parity numbers support this scope?** Open the linked artifacts and compare the upstream and Harbor scores side by side for each reported group. Check the agent and judge, task counts, repetitions, and treatment of retries. Confirm that the results apply to the revision being merged.
-- **Is the dataset PR ready to publish?** After parity passes, open the latest `harbor-datasets` PR commit. If it and the adapter commit still match the ones from step 3, reuse that comparison. Otherwise, compare the final task IDs and files again. Check the task digests in `dataset.toml` and make sure its parity summary uses the scores you just reviewed. Ask for a fresh export if the files are stale. If task behavior changed, revisit step 5. Record both commits and the outcome in the tracker.
-- **Would someone new to the benchmark know how to run it?** Read the task instructions, README, parity table, and linked run instructions yourself. Find the command to reproduce one result and the tasks and settings it covers. Ask for an edit if the reader has to piece that together from the review thread.
+The core reviewers are XiangningLin, audreina17 and crystalxyz. See [how approvals count](../REVIEW_LABELS.md), [what to check before merging](review-signoff.md#final-review) and [which row to update in the tracker](review-signoff.md#the-review-tracker).
 
-Approve when the evidence supports the documented scope. If a fix, run, or clarification is still needed, leave a short comment naming it and who should follow up. Record the decision and commit in the tracker. If a later commit changes a prompt, environment, or grading rule, revisit the affected checks before merge.
+</details>
