@@ -3,6 +3,7 @@ FORTRESS,Critical,Needs adapter,,,https://arxiv.org/abs/2506.14922,bp-003406
 Global MMLU,Critical,Needs adapter,,,https://arxiv.org/abs/2412.03304,bp-000225
 IFEval,Critical,Needs adapter,,,https://arxiv.org/abs/2311.07911,bp-000116
 LVBench,Critical,Needs adapter,,,https://arxiv.org/abs/2406.08035,bp-000167
+OCRBench,Critical,Needs adapter,,,https://arxiv.org/abs/2305.07895,bp-000084
 OfficeQA Pro,Critical,Needs adapter,,,https://arxiv.org/abs/2603.08655,bp-000395
 Video-MME,Critical,Needs adapter,,,https://github.com/bradyfu/video-mme,bp-000159
 VideoMMMU,Critical,Needs adapter,,,https://arxiv.org/abs/2501.13826,bp-002370
