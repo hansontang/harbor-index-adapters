@@ -1,3 +1,4 @@
+BankerToolBench,Critical,Needs adapter,,,https://arxiv.org/abs/2604.11304,bp-002163
 BrowseComp-zh,Critical,Needs adapter,,,https://arxiv.org/abs/2504.19314,bp-000287
 FORTRESS,Critical,Needs adapter,,,https://arxiv.org/abs/2506.14922,bp-003406
 Global MMLU,Critical,Needs adapter,,,https://arxiv.org/abs/2412.03304,bp-000225
@@ -5,6 +6,8 @@ IFEval,Critical,Needs adapter,,,https://arxiv.org/abs/2311.07911,bp-000116
 LVBench,Critical,Needs adapter,,,https://arxiv.org/abs/2406.08035,bp-000167
 OCRBench,Critical,Needs adapter,,,https://arxiv.org/abs/2305.07895,bp-000084
 OfficeQA Pro,Critical,Needs adapter,,,https://arxiv.org/abs/2603.08655,bp-000395
+SWE-sweep,Critical,Needs adapter,,,https://arxiv.org/abs/2611.35250,bp-002970
+TriviaQA,Critical,Needs adapter,,,https://arxiv.org/abs/1705.03551,bp-000007
 Video-MME,Critical,Needs adapter,,,https://github.com/bradyfu/video-mme,bp-000159
 VideoMMMU,Critical,Needs adapter,,,https://arxiv.org/abs/2501.13826,bp-002370
 WebArena,Critical,Needs adapter,,,https://arxiv.org/abs/2307.13854,bp-003526
@@ -27,6 +30,7 @@ DRACO,Critical,In progress,Working,https://github.com/harbor-framework/adapters/
 ERQA,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/189,https://github.com/embodiedreasoning/ERQA,bp-002210
 ExploitBench,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/115,https://github.com/exploitbench/exploitbench,bp-000414
 ExploitGym,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/107,https://arxiv.org/abs/2605.11086,bp-000413
+FrontierFinance,Critical,In progress,Working,https://github.com/harbor-index/adapters/pull/16,https://arxiv.org/abs/2608.11683,bp-000623
 GDP.pdf,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/91,https://arxiv.org/abs/2607.11192,bp-000405
 HealthBench Professional,Critical,In progress,Working,https://github.com/harbor-framework/adapters/pull/24,https://arxiv.org/abs/2604.27470,bp-000407
 IFBench,Critical,In progress,Working,https://github.com/harbor-index/adapters/pull/107,https://github.com/allenai/IFBench,bp-002248
