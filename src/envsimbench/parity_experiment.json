@@ -9,7 +9,9 @@
     "number_of_runs": 3,
     "notes": "WIP placeholder pending maintainer confirmation of parity plan (proposed: 40-task stratified 10% split in scope-task-ids.txt, 3 runs per side with DeepSeek 4.1 Flash, estimated total API cost ~$0.50-$1.00).",
     "original_parity_repo": "https://github.com/cookieApril/EnvSimBench",
-    "adapter_pr": [],
+    "adapter_pr": [
+      "https://github.com/harbor-index/adapters/pull/176"
+    ],
     "dataset_pr": [],
     "parity_pr": [],
     "metrics": [
