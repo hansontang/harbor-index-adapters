@@ -1,0 +1,40 @@
+[
+  {
+    "adapter_name": "envsimbench",
+    "adapter_builders": [
+      "Hanson Tang (1789543777@qq.com)"
+    ],
+    "original_benchmark": [
+      {
+        "split": "full",
+        "size": 400,
+        "harness": "llm",
+        "supported_agents": [
+          "None"
+        ],
+        "adaptable": true,
+        "notes": "400 executor-verified environment simulation samples across 167 environments from Louie-CookieApril/EnvSimBench (pinned HF commit 58314fba466312c8e192cd55674e7f3c39d06acf)."
+      }
+    ],
+    "harbor_adapter": [
+      {
+        "split": "full",
+        "adapted_benchmark_size": 400,
+        "parity_benchmark_size": 40,
+        "parity_sampling_rate": 0.1,
+        "registry_benchmark_size": 0,
+        "added_agents": [
+          "None"
+        ],
+        "parity_matching_agents": [
+          "TBD (pending parity plan confirmation)"
+        ],
+        "parity_unmatching_agents": [
+          "None"
+        ],
+        "parity_costs": null,
+        "notes": "WIP: Full 400-task adapter and 40-task (10%) stratified parity split verified with Oracle (100%) and NOP (0%). Parity experiments pending maintainer confirmation of parity plan."
+      }
+    ]
+  }
+]

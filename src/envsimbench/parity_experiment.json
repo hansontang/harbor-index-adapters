@@ -1,0 +1,30 @@
+[
+  {
+    "adapter_name": "envsimbench",
+    "agent": "TBD (proposed: single-turn LLM runner matching upstream Evaluation/10.eval_model.py)",
+    "model": "TBD (proposed: deepseek-v4.1-flash-1214)",
+    "date": "2026-12-31",
+    "adapted_benchmark_size": 400,
+    "parity_benchmark_size": 40,
+    "number_of_runs": 3,
+    "notes": "WIP placeholder pending maintainer confirmation of parity plan (proposed: 40-task stratified 10% split in scope-task-ids.txt, 3 runs per side with DeepSeek 4.1 Flash, estimated total API cost ~$0.50-$1.00).",
+    "original_parity_repo": "https://github.com/cookieApril/EnvSimBench",
+    "adapter_pr": [],
+    "dataset_pr": [],
+    "parity_pr": [],
+    "metrics": [
+      {
+        "benchmark_name": "EnvSimBench",
+        "metric": "Config Match (%)",
+        "original": "TBD",
+        "harbor": "TBD"
+      },
+      {
+        "benchmark_name": "EnvSimBench",
+        "metric": "Feedback Match (%)",
+        "original": "TBD",
+        "harbor": "TBD"
+      }
+    ]
+  }
+]
