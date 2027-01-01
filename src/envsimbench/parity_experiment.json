@@ -1,31 +1,71 @@
 [
   {
     "adapter_name": "envsimbench",
-    "agent": "TBD (proposed: single-turn LLM runner matching upstream Evaluation/10.eval_model.py)",
-    "model": "TBD (proposed: deepseek-v4.1-flash-1214)",
+    "agent": "envsimbench-single-call@0.1.0",
+    "model": "gpt-5.4-mini-2026-03-17",
     "date": "2026-12-31",
     "adapted_benchmark_size": 400,
     "parity_benchmark_size": 40,
     "number_of_runs": 3,
-    "notes": "WIP placeholder pending maintainer confirmation of parity plan (proposed: 40-task stratified 10% split in scope-task-ids.txt, 3 runs per side with DeepSeek 4.1 Flash, estimated total API cost ~$0.50-$1.00).",
+    "notes": "Symmetric 3-run parity on Harbor 0.32.0 (separate verifier isolation, harbor lint exit 0) over the deterministic 40-task (10%) stratified split (scope-task-ids.txt) with pinned gpt-5.4-mini-2026-03-17 (reasoning_effort=low, max_completion_tokens=16384), following a 10-task symmetric sanity check (10/10 prompt SHA-256 identity, 10/10 cross-scorer agreement). Verified 120/120 byte-identical prompt_sha256 (352,436 input tokens per round), 120/120 cross-scorer agreement, 0/120 Harbor exceptions, and overlapping run-score ranges on all 3 metrics. Upstream verifier bugs (deleted-key check on 55/400 samples and dotted dict keys on envsimbench-122/173) are fixed identically on both parity arms. Total API usage: 2,114,616 prompt tokens (1,420,928 cached) + 70,462 completion tokens (~$0.94 USD + ~$0.05 sanity = ~$1.00 USD). Public Harbor Hub jobs: Round 1 https://hub.harborframework.com/jobs/172186fb-26fc-4670-a4bb-65aff8d0e69e | Round 2 https://hub.harborframework.com/jobs/4a64074f-aa5f-4c8a-8c2d-707f91dc2961 | Round 3 https://hub.harborframework.com/jobs/aa54a510-3bd7-4d76-91ad-f90fec4fdfd0 | 40/40 Oracle https://hub.harborframework.com/jobs/d4065a95-52c9-4cd4-b02b-e9ed59355941.",
     "original_parity_repo": "https://github.com/cookieApril/EnvSimBench",
     "adapter_pr": [
       "https://github.com/harbor-index/adapters/pull/176"
     ],
-    "dataset_pr": [],
-    "parity_pr": [],
+    "dataset_pr": [
+      "https://github.com/harbor-framework/harbor-datasets/pull/430"
+    ],
+    "parity_pr": [
+      "https://github.com/hansontang/envsimbench-parity-experiments/tree/2b410e5320a10944469bb99eb689d3e0b08d10e6/adapters/envsimbench"
+    ],
     "metrics": [
       {
         "benchmark_name": "EnvSimBench",
         "metric": "Config Match (%)",
-        "original": "TBD",
-        "harbor": "TBD"
+        "original": "59.17 ± 0.83",
+        "harbor": "55.83 ± 1.67",
+        "original_runs": [
+          57.5,
+          60.0,
+          60.0
+        ],
+        "harbor_runs": [
+          57.5,
+          52.5,
+          57.5
+        ]
       },
       {
         "benchmark_name": "EnvSimBench",
         "metric": "Feedback Match (%)",
-        "original": "TBD",
-        "harbor": "TBD"
+        "original": "72.50 ± 5.00",
+        "harbor": "68.33 ± 2.20",
+        "original_runs": [
+          62.5,
+          77.5,
+          77.5
+        ],
+        "harbor_runs": [
+          65.0,
+          72.5,
+          67.5
+        ]
+      },
+      {
+        "benchmark_name": "EnvSimBench",
+        "metric": "Joint Match (%)",
+        "original": "50.83 ± 2.20",
+        "harbor": "45.83 ± 1.67",
+        "original_runs": [
+          47.5,
+          55.0,
+          50.0
+        ],
+        "harbor_runs": [
+          42.5,
+          47.5,
+          47.5
+        ]
       }
     ]
   }

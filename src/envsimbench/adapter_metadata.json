@@ -22,18 +22,18 @@
         "adapted_benchmark_size": 400,
         "parity_benchmark_size": 40,
         "parity_sampling_rate": 0.1,
-        "registry_benchmark_size": 0,
+        "registry_benchmark_size": 400,
         "added_agents": [
-          "None"
+          "envsimbench-single-call@0.1.0"
         ],
         "parity_matching_agents": [
-          "TBD (pending parity plan confirmation)"
+          "envsimbench-single-call@0.1.0+gpt-5.4-mini-2026-03-17"
         ],
         "parity_unmatching_agents": [
           "None"
         ],
-        "parity_costs": null,
-        "notes": "WIP: Full 400-task adapter and 40-task (10%) stratified parity split verified with Oracle (100%) and NOP (0%). Parity experiments pending maintainer confirmation of parity plan."
+        "parity_costs": "$1.00",
+        "notes": "Full 400-task adapter verified on Harbor 0.32.0 with separate verifier isolation (harbor lint exit 0; 400/400 Oracle 100%, 400/400 NOP 0%; live 40/40 stratified Docker Oracle 1.000 with 0 exceptions). Stratified 40-task (10%) parity across 3 symmetric runs per side with envsimbench-single-call@0.1.0 + gpt-5.4-mini-2026-03-17 (reasoning_effort=low): Config Match Original 59.17 ± 0.83% vs Harbor 55.83 ± 1.67%; Feedback Match Original 72.50 ± 5.00% vs Harbor 68.33 ± 2.20%; Joint Match Original 50.83 ± 2.20% vs Harbor 45.83 ± 1.67% (all run-score ranges overlap, 120/120 prompt SHA-256 identity, 120/120 cross-scorer agreement, 0/120 Harbor exceptions; 2.11M prompt [1.42M cached] + 70.5K completion tokens, ~$0.94 + ~$0.05 sanity = ~$1.00 total)."
       }
     ]
   }
