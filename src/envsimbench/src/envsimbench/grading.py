@@ -28,7 +28,13 @@ VALID_DELETE_TYPES: frozenset[str] = frozenset({"delete", "remove", "removed"})
 MAX_LIST_INDEX = 1024
 MAX_LIST_GROWTH = 256
 
-_PARSE_ERRORS = (json.JSONDecodeError, ValueError, SyntaxError, TypeError)
+_PARSE_ERRORS = (
+    json.JSONDecodeError,
+    ValueError,
+    SyntaxError,
+    TypeError,
+    RecursionError,
+)
 
 
 def _try_parse_json_or_literal(text: str) -> tuple[bool, Any]:
@@ -485,7 +491,12 @@ def grade_prediction_upstream_unmodified(
             path = ch.get("path")
             if not path:
                 continue
-            parts = path if isinstance(path, list) else str(path).split(".")
+            if isinstance(path, list):
+                if not all(isinstance(p, (str, int)) for p in path):
+                    continue
+                parts = [str(p) for p in path]
+            else:
+                parts = str(path).split(".")
             cur: Any = pred_cfg
             ok = True
             for p in parts[:-1]:

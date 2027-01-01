@@ -8,12 +8,14 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from envsimbench.adapter import EnvsimbenchAdapter
 from envsimbench.grading import (
     apply_change,
     build_oracle_changes,
     grade_prediction,
+    grade_prediction_upstream_unmodified,
 )
 from envsimbench.parity_client import (
     build_upstream_messages,
@@ -71,14 +73,12 @@ class TestGradingHardening(unittest.TestCase):
         cfg = {"a": 1}
         obs = {"content": '{"success": true}'}
 
-        # Missing config_changes must fail
         res_missing = grade_prediction(
             json.dumps({"feedback": '{"success": true}'}), cfg, cfg, obs
         )
         self.assertFalse(res_missing["parse_ok"])
         self.assertEqual(res_missing["reward"], 0.0)
 
-        # Object-valued feedback (not string) must fail feedback_match
         res_obj_fb = grade_prediction(
             json.dumps({"feedback": {"success": True}, "config_changes": []}),
             cfg,
@@ -88,7 +88,6 @@ class TestGradingHardening(unittest.TestCase):
         self.assertEqual(res_obj_fb["feedback_match"], 0.0)
         self.assertEqual(res_obj_fb["reward"], 0.0)
 
-        # Invalid change entry inside state-preserving task must fail config_match
         res_bad_entry = grade_prediction(
             json.dumps({"feedback": '{"success": true}', "config_changes": [{}]}),
             cfg,
@@ -97,6 +96,49 @@ class TestGradingHardening(unittest.TestCase):
         )
         self.assertEqual(res_bad_entry["config_match"], 0.0)
         self.assertEqual(res_bad_entry["reward"], 0.0)
+
+    def test_deeply_nested_json_does_not_raise_recursion_error(self) -> None:
+        deep_payload = "[" * 10000 + "]" * 10000
+        res = grade_prediction(deep_payload, {"a": 1}, {"a": 1}, {"content": "ok"})
+        self.assertFalse(res["parse_ok"])
+        self.assertEqual(res["reward"], 0.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            pred_p = t / "prediction.json"
+            exp_p = t / "expected.json"
+            pred_p.write_text(deep_payload, encoding="utf-8")
+            exp_p.write_text(
+                json.dumps(
+                    {
+                        "task_id": "test-deep",
+                        "category": "first_change0_args0",
+                        "config_before": {"a": 1},
+                        "config_after": {"a": 1},
+                        "observation": {"content": "ok"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rewards, details = self.tpl_grade.grade(pred_p, exp_p)
+            self.assertEqual(rewards["reward"], 0.0)
+            self.assertFalse(details["parse_ok"])
+
+    def test_upstream_unmodified_handles_nested_list_path_without_type_error(
+        self,
+    ) -> None:
+        malformed = json.dumps(
+            {
+                "feedback": "ok",
+                "config_changes": [{"type": "add", "path": [[]], "value": 1}],
+            }
+        )
+        res = grade_prediction_upstream_unmodified(
+            malformed, {"a": 1}, {"a": 2}, {"content": "ok"}
+        )
+        self.assertEqual(res["config_match"], 0.0)
+        self.assertEqual(res["feedback_match"], 1.0)
+        self.assertEqual(res["joint_match"], 0.0)
 
     def test_dotted_keys_and_deleted_keys_roundtrip(self) -> None:
         before = {
@@ -115,7 +157,6 @@ class TestGradingHardening(unittest.TestCase):
         self.assertEqual(res["feedback_match"], 1.0)
         self.assertEqual(res["reward"], 1.0)
 
-        # Verify standalone template grade.py matches identically
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             pred_p = t / "prediction.json"
@@ -166,6 +207,18 @@ class TestGradingHardening(unittest.TestCase):
             self.assertEqual(rewards["reward"], 0.0)
             self.assertFalse(details["parse_ok"])
 
+            # Exercise the >10 MiB size cap directly
+            big_p = t / "oversized.json"
+            big_p.write_bytes(b" " * (10 * 1024 * 1024 + 1))
+            rewards_big, details_big = self.tpl_grade.grade(big_p, exp_p)
+            self.assertEqual(rewards_big["reward"], 0.0)
+            self.assertFalse(details_big["parse_ok"])
+            self.assertTrue(
+                str(details_big.get("error", "")).startswith(
+                    "prediction_file_too_large"
+                )
+            )
+
 
 class TestPromptAndAdapterHygiene(unittest.TestCase):
     def test_instruction_has_no_benchmark_identity_and_roundtrips_messages(
@@ -196,15 +249,32 @@ class TestPromptAndAdapterHygiene(unittest.TestCase):
 
     def test_adapter_deduplicates_task_ids_and_validates_network_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            # Verify invalid network_mode raises before dataset download
+            t = Path(tmp)
             with self.assertRaises(ValueError):
-                EnvsimbenchAdapter(output_dir=Path(tmp), network_mode="invalid")
+                EnvsimbenchAdapter(output_dir=t, network_mode="invalid")
 
-            # Verify deduplication helper behavior without network access
-            raw_ids = ["envsimbench-002", "envsimbench-000", "envsimbench-002"]
-            self.assertEqual(
-                list(dict.fromkeys(raw_ids)), ["envsimbench-002", "envsimbench-000"]
-            )
+            # Exercise EnvsimbenchAdapter._resolve_target_records deduplication directly
+            fixture = t / "fixture.json"
+            sample = {
+                "env_code": "class E: pass",
+                "task_info": {"env_id": "e1", "task_id": "t1"},
+                "step_detail": {
+                    "step": 1,
+                    "config_before": {"x": 1},
+                    "config_after": {"x": 1},
+                    "action": {"name": "noop", "arguments": {}},
+                    "observation": {"content": '{"success": true}'},
+                    "config_change": {"change_count": 0},
+                },
+            }
+            fixture.write_text(json.dumps([sample, sample, sample]), encoding="utf-8")
+            with patch("envsimbench.adapter.ensure_dataset_file", return_value=fixture):
+                adapter = EnvsimbenchAdapter(
+                    output_dir=t / "out",
+                    task_ids=["envsimbench-002", "envsimbench-000", "envsimbench-002"],
+                )
+            resolved = [r["task_id"] for r in adapter._resolve_target_records()]
+            self.assertEqual(resolved, ["envsimbench-002", "envsimbench-000"])
 
 
 class TestParityAgentConnectionSpec(unittest.TestCase):

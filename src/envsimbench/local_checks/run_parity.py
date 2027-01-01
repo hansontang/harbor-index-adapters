@@ -512,11 +512,21 @@ def _load_matched_rounds(
                     f"Round {ridx} {arm_name} model mismatch: "
                     f"expected {expected_model!r}, got {payload.get('model')!r}"
                 )
+            if arm_name == "harbor" and payload.get("n_exceptions", 0) != 0:
+                raise RuntimeError(
+                    f"Round {ridx} harbor reported {payload.get('n_exceptions')} exceptions"
+                )
             tids = [r["task_id"] for r in payload["results"]]
             if len(tids) != len(set(tids)) or set(tids) != expected_ids:
                 raise RuntimeError(
                     f"Round {ridx} {arm_name} task population does not match expected split"
                 )
+            for row in payload["results"]:
+                if row.get("returned_model") != expected_model:
+                    raise RuntimeError(
+                        f"Round {ridx} {arm_name} task {row['task_id']} returned_model mismatch: "
+                        f"expected {expected_model!r}, got {row.get('returned_model')!r}"
+                    )
         origs.append(orig)
         harbs.append(harb)
     return origs, harbs
@@ -743,6 +753,10 @@ def main() -> int:
         prompt_total = sum(
             verify_prompt_identity(o, h)[1] for o, h in zip(origs, harbs, strict=True)
         )
+        if prompt_matches != prompt_total:
+            raise RuntimeError(
+                f"Incomplete prompt_sha256 agreement across rounds: {prompt_matches}/{prompt_total}"
+            )
 
         summary = {
             "model": args.model,
