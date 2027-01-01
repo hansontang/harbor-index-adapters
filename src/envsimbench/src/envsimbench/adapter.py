@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import tempfile
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +45,22 @@ PARITY_STRATA_QUOTAS: dict[str, int] = {
     "second_difficult_7_12": 5,
 }
 
+VALID_NETWORK_MODES: frozenset[str] = frozenset({"public", "no-network"})
+
 TEMPLATE_DIR = Path(__file__).parent / "task-template"
-ADAPTER_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "harbor-envsimbench"
+
+
+def find_adapter_root() -> Path | None:
+    """Return the adapter checkout root when running from a source checkout, else None."""
+    resolved = Path(__file__).resolve()
+    if len(resolved.parents) > 2:
+        candidate = resolved.parents[2]
+        if (candidate / "scope-task-ids.txt").is_file() or (
+            candidate / "pyproject.toml"
+        ).is_file():
+            return candidate
+    return None
 
 
 def _sha256_file(path: Path) -> str:
@@ -55,11 +71,16 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest().lower()
 
 
-def _write_lf(path: Path, content: str) -> None:
+def _write_lf(path: Path, content: str, *, executable: bool = False) -> None:
     """Write UTF-8 text with Unix LF newlines so Linux containers never hit CRLF issues."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="\n") as f:
         f.write(content)
+    if executable:
+        try:
+            os.chmod(path, 0o755)
+        except OSError:
+            pass
 
 
 def ensure_dataset_file(data_file: Path | None = None) -> Path:
@@ -76,27 +97,39 @@ def ensure_dataset_file(data_file: Path | None = None) -> Path:
             )
         return resolved
 
-    cached = DEFAULT_CACHE_DIR / f"{UPSTREAM_HF_COMMIT[:12]}-9.choice_final_combined-167env.json"
+    cached = (
+        DEFAULT_CACHE_DIR
+        / f"{UPSTREAM_HF_COMMIT[:12]}-9.choice_final_combined-167env.json"
+    )
     if cached.is_file() and _sha256_file(cached) == UPSTREAM_DATA_SHA256:
         return cached
 
     DEFAULT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp_path = cached.with_suffix(".tmp")
-    req = urllib.request.Request(
-        UPSTREAM_DATA_URL,
-        headers={"User-Agent": "harbor-envsimbench-adapter/0.1.0"},
+    fd, tmp_name = tempfile.mkstemp(
+        dir=DEFAULT_CACHE_DIR, prefix=".download-", suffix=".tmp"
     )
-    with urllib.request.urlopen(req, timeout=120) as resp, tmp_path.open("wb") as out:
-        shutil.copyfileobj(resp, out)
-
-    digest = _sha256_file(tmp_path)
-    if digest != UPSTREAM_DATA_SHA256:
-        tmp_path.unlink(missing_ok=True)
-        raise ValueError(
-            f"Downloaded dataset SHA-256 mismatch: got {digest}, "
-            f"expected {UPSTREAM_DATA_SHA256}"
+    tmp_path = Path(tmp_name)
+    try:
+        req = urllib.request.Request(
+            UPSTREAM_DATA_URL,
+            headers={"User-Agent": "harbor-envsimbench-adapter/0.1.0"},
         )
-    tmp_path.replace(cached)
+        with (
+            os.fdopen(fd, "wb") as out,
+            urllib.request.urlopen(req, timeout=120) as resp,
+        ):
+            shutil.copyfileobj(resp, out)
+
+        digest = _sha256_file(tmp_path)
+        if digest != UPSTREAM_DATA_SHA256:
+            raise ValueError(
+                f"Downloaded dataset SHA-256 mismatch: got {digest}, "
+                f"expected {UPSTREAM_DATA_SHA256}"
+            )
+        tmp_path.replace(cached)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return cached
 
 
@@ -127,7 +160,6 @@ def select_stratified_parity_ids(records: list[dict[str, Any]]) -> list[str]:
             raise ValueError(
                 f"Category {cat} has only {len(pool)} tasks, fewer than quota {quota}"
             )
-        # Deterministic evenly spaced indices across the category
         step = len(pool) / quota
         for i in range(quota):
             idx = int(i * step)
@@ -147,13 +179,21 @@ class EnvsimbenchAdapter:
         limit: int | None = None,
         overwrite: bool = False,
         task_ids: list[str] | None = None,
+        network_mode: str = "public",
     ) -> None:
+        if network_mode not in VALID_NETWORK_MODES:
+            raise ValueError(
+                f"Unsupported network_mode {network_mode!r}; "
+                f"use one of {sorted(VALID_NETWORK_MODES)}"
+            )
         self.output_dir = Path(output_dir)
         self.data_file = data_file
         self.split = split
         self.limit = limit
         self.overwrite = overwrite
-        self.task_ids = list(task_ids) if task_ids else None
+        # Deduplicate requested task IDs while preserving caller order.
+        self.task_ids = list(dict.fromkeys(task_ids)) if task_ids else None
+        self.network_mode = network_mode
         self.records: list[dict[str, Any]] = []
         self._load_records()
 
@@ -194,8 +234,13 @@ class EnvsimbenchAdapter:
     def _resolve_target_records(self) -> list[dict[str, Any]]:
         selected = list(self.records)
         if self.split == "parity":
-            scope_file = ADAPTER_ROOT / "scope-task-ids.txt"
-            if scope_file.is_file():
+            adapter_root = find_adapter_root()
+            scope_file = (
+                adapter_root / "scope-task-ids.txt"
+                if adapter_root is not None
+                else None
+            )
+            if scope_file is not None and scope_file.is_file():
                 parity_ids = {
                     ln.strip()
                     for ln in scope_file.read_text(encoding="utf-8").splitlines()
@@ -205,7 +250,9 @@ class EnvsimbenchAdapter:
                 parity_ids = set(select_stratified_parity_ids(self.records))
             selected = [r for r in selected if r["task_id"] in parity_ids]
         elif self.split != "full":
-            raise ValueError(f"Unsupported --split {self.split!r}; use 'full' or 'parity'")
+            raise ValueError(
+                f"Unsupported --split {self.split!r}; use 'full' or 'parity'"
+            )
 
         if self.task_ids is not None:
             requested = set(self.task_ids)
@@ -225,85 +272,109 @@ class EnvsimbenchAdapter:
     def _render_task(self, rec: dict[str, Any]) -> Path:
         task_id = rec["task_id"]
         task_dir = self.output_dir / task_id
-        if task_dir.exists():
-            if not self.overwrite:
-                return task_dir
-            shutil.rmtree(task_dir)
+        if task_dir.exists() and not self.overwrite:
+            return task_dir
 
-        (task_dir / "environment").mkdir(parents=True, exist_ok=True)
-        (task_dir / "solution").mkdir(parents=True, exist_ok=True)
-        (task_dir / "tests").mkdir(parents=True, exist_ok=True)
+        stage_dir = self.output_dir / f".staging-{task_id}-{uuid.uuid4().hex[:8]}"
+        try:
+            (stage_dir / "environment").mkdir(parents=True, exist_ok=True)
+            (stage_dir / "solution").mkdir(parents=True, exist_ok=True)
+            (stage_dir / "tests").mkdir(parents=True, exist_ok=True)
 
-        # 1. task.toml
-        toml_tpl = (TEMPLATE_DIR / "task.toml").read_text(encoding="utf-8")
-        toml_content = (
-            toml_tpl.replace("{task_id}", task_id)
-            .replace("{difficulty}", rec["difficulty"])
-            .replace("{category_tag}", rec["category"])
-            .replace("{env_id}", rec["env_id"])
-            .replace("{source_task_id}", rec["source_task_id"])
-        )
-        _write_lf(task_dir / "task.toml", toml_content)
+            # In `no-network` mode, [environment] stays `public` for container/CLI
+            # setup while [agent] and [verifier.environment] enforce `no-network`
+            # (Harbor auto-allowlists inference hosts for installed CLI agents).
+            agent_net = self.network_mode
+            verifier_net = self.network_mode
+            env_net = "public"
 
-        # 2. instruction.md
-        instr_tpl = (TEMPLATE_DIR / "instruction.md").read_text(encoding="utf-8")
-        cfg_before_json = json.dumps(rec["config_before"], ensure_ascii=False, indent=2)
-        instr_content = (
-            instr_tpl.replace("{env_code}", rec["env_code"])
-            .replace("{config_before}", cfg_before_json)
-            .replace("{call_str}", rec["call_str"])
-        )
-        _write_lf(task_dir / "instruction.md", instr_content)
+            # 1. task.toml
+            toml_tpl = (TEMPLATE_DIR / "task.toml").read_text(encoding="utf-8")
+            toml_content = (
+                toml_tpl.replace("{task_id}", task_id)
+                .replace("{difficulty}", rec["difficulty"])
+                .replace("{category_tag}", rec["category"])
+                .replace("{env_id}", rec["env_id"])
+                .replace("{source_task_id}", rec["source_task_id"])
+                .replace("{agent_network_mode}", agent_net)
+                .replace("{env_network_mode}", env_net)
+                .replace("{verifier_network_mode}", verifier_net)
+            )
+            _write_lf(stage_dir / "task.toml", toml_content)
 
-        # 3. environment/Dockerfile
-        dockerfile_content = (TEMPLATE_DIR / "environment" / "Dockerfile").read_text(
-            encoding="utf-8"
-        )
-        _write_lf(task_dir / "environment" / "Dockerfile", dockerfile_content)
+            # 2. instruction.md
+            instr_tpl = (TEMPLATE_DIR / "instruction.md").read_text(encoding="utf-8")
+            cfg_before_json = json.dumps(
+                rec["config_before"], ensure_ascii=False, indent=2
+            )
+            instr_content = (
+                instr_tpl.replace("{env_code}", rec["env_code"])
+                .replace("{config_before}", cfg_before_json)
+                .replace("{call_str}", rec["call_str"])
+            )
+            _write_lf(stage_dir / "instruction.md", instr_content)
 
-        # 4. solution/solve.sh (Oracle writes ground-truth JSON to /app/prediction.json)
-        obs = rec["observation"]
-        fb_true_raw = obs.get("content") if isinstance(obs, dict) else obs
-        oracle_changes = build_oracle_changes(rec["config_before"], rec["config_after"])
-        oracle_payload = json.dumps(
-            {
-                "feedback": fb_true_raw,
-                "config_changes": oracle_changes,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        solve_tpl = (TEMPLATE_DIR / "solution" / "solve.sh").read_text(encoding="utf-8")
-        solve_content = solve_tpl.replace("{oracle_json}", oracle_payload)
-        solve_path = task_dir / "solution" / "solve.sh"
-        _write_lf(solve_path, solve_content)
+            # 3. environment/Dockerfile
+            dockerfile_content = (
+                TEMPLATE_DIR / "environment" / "Dockerfile"
+            ).read_text(encoding="utf-8")
+            _write_lf(stage_dir / "environment" / "Dockerfile", dockerfile_content)
 
-        # 5. tests/Dockerfile, tests/test.sh, tests/grade.py, tests/expected.json
-        tests_dockerfile = (TEMPLATE_DIR / "tests" / "Dockerfile").read_text(
-            encoding="utf-8"
-        )
-        _write_lf(task_dir / "tests" / "Dockerfile", tests_dockerfile)
+            # 4. solution/solve.sh (Oracle writes ground-truth JSON to /logs/artifacts/prediction.json)
+            obs = rec["observation"]
+            fb_true_raw = obs.get("content") if isinstance(obs, dict) else obs
+            oracle_changes = build_oracle_changes(
+                rec["config_before"], rec["config_after"]
+            )
+            oracle_payload = json.dumps(
+                {
+                    "feedback": fb_true_raw,
+                    "config_changes": oracle_changes,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            solve_tpl = (TEMPLATE_DIR / "solution" / "solve.sh").read_text(
+                encoding="utf-8"
+            )
+            solve_content = solve_tpl.replace("{oracle_json}", oracle_payload)
+            _write_lf(
+                stage_dir / "solution" / "solve.sh", solve_content, executable=True
+            )
 
-        test_sh = (TEMPLATE_DIR / "tests" / "test.sh").read_text(encoding="utf-8")
-        _write_lf(task_dir / "tests" / "test.sh", test_sh)
+            # 5. tests/Dockerfile, tests/test.sh, tests/grade.py, tests/expected.json
+            tests_dockerfile = (TEMPLATE_DIR / "tests" / "Dockerfile").read_text(
+                encoding="utf-8"
+            )
+            _write_lf(stage_dir / "tests" / "Dockerfile", tests_dockerfile)
 
-        grade_py = (TEMPLATE_DIR / "tests" / "grade.py").read_text(encoding="utf-8")
-        _write_lf(task_dir / "tests" / "grade.py", grade_py)
+            test_sh = (TEMPLATE_DIR / "tests" / "test.sh").read_text(encoding="utf-8")
+            _write_lf(stage_dir / "tests" / "test.sh", test_sh, executable=True)
 
-        expected_obj = {
-            "task_id": task_id,
-            "env_id": rec["env_id"],
-            "source_task_id": rec["source_task_id"],
-            "category": rec["category"],
-            "change_count": rec["change_count"],
-            "config_before": rec["config_before"],
-            "config_after": rec["config_after"],
-            "observation": rec["observation"],
-        }
-        _write_lf(
-            task_dir / "tests" / "expected.json",
-            json.dumps(expected_obj, ensure_ascii=False, indent=2) + "\n",
-        )
+            grade_py = (TEMPLATE_DIR / "tests" / "grade.py").read_text(encoding="utf-8")
+            _write_lf(stage_dir / "tests" / "grade.py", grade_py)
+
+            expected_obj = {
+                "task_id": task_id,
+                "env_id": rec["env_id"],
+                "source_task_id": rec["source_task_id"],
+                "category": rec["category"],
+                "change_count": rec["change_count"],
+                "config_before": rec["config_before"],
+                "config_after": rec["config_after"],
+                "observation": rec["observation"],
+            }
+            _write_lf(
+                stage_dir / "tests" / "expected.json",
+                json.dumps(expected_obj, ensure_ascii=False, indent=2) + "\n",
+            )
+
+            if task_dir.exists():
+                shutil.rmtree(task_dir)
+            stage_dir.replace(task_dir)
+        except Exception:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            raise
 
         return task_dir
 
@@ -311,7 +382,4 @@ class EnvsimbenchAdapter:
         """Generate all selected Harbor task directories under self.output_dir."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
         targets = self._resolve_target_records()
-        generated: list[Path] = []
-        for rec in targets:
-            generated.append(self._render_task(rec))
-        return generated
+        return [self._render_task(rec) for rec in targets]

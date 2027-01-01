@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 from typing import Any
 
+from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.options import AgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+from harbor.models.model_api_format import ModelApiFormat
 from pydantic import Field
 
 from envsimbench.parity_client import (
@@ -21,7 +23,7 @@ from envsimbench.parity_client import (
 )
 
 DEFAULT_MAX_COMPLETION_TOKENS = 16384
-DEFAULT_TIMEOUT_SEC = 180.0
+DEFAULT_TIMEOUT_SEC = 90.0
 
 
 class EnvsimbenchSingleCallOptions(AgentOptions):
@@ -50,6 +52,19 @@ class EnvsimbenchSingleCallAgent(BaseAgent):
 
     capabilities = AgentCapabilities(base_url=True, reasoning_effort=True)
     options_model = EnvsimbenchSingleCallOptions
+    MODEL_CONNECTION = ModelConnectionSpec(
+        default_provider="openai",
+        agent_provider_access=ProviderAccess(
+            api_key_candidate_names=["OPENAI_API_KEY"],
+            base_url_candidate_names=["OPENAI_BASE_URL"],
+        ),
+        api_key_destination_names={"default": "OPENAI_API_KEY"},
+        base_url_destination_names={"default": "OPENAI_BASE_URL"},
+        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
+        default_api_format_by_provider={
+            "default": ModelApiFormat.OPENAI_CHAT_COMPLETIONS
+        },
+    )
 
     def __init__(
         self,
@@ -141,9 +156,12 @@ class EnvsimbenchSingleCallAgent(BaseAgent):
         context: AgentContext,
     ) -> None:
         if not self.model_name:
-            raise ValueError("model_name is required (e.g. openai/gpt-5.4-mini-2026-03-17)")
+            raise ValueError(
+                "model_name is required (e.g. openai/gpt-5.4-mini-2026-03-17)"
+            )
         model_id = self.model_name.split("/", 1)[-1]
         messages = extract_upstream_messages_from_instruction(instruction)
+        effective_base_url = self._execution_base_url
 
         result = await asyncio.to_thread(
             call_single_completion,
@@ -153,7 +171,7 @@ class EnvsimbenchSingleCallAgent(BaseAgent):
             temperature=self.temperature,
             max_completion_tokens=self.max_completion_tokens,
             timeout_sec=self.timeout_sec,
-            base_url=self._base_url,
+            base_url=effective_base_url,
         )
 
         self.logs_dir.mkdir(parents=True, exist_ok=True)
@@ -165,7 +183,12 @@ class EnvsimbenchSingleCallAgent(BaseAgent):
             newline="\n",
         )
 
-        await environment.exec("mkdir -p /logs/artifacts")
+        mkdir_res = await environment.exec("mkdir -p /logs/artifacts")
+        if mkdir_res.return_code != 0:
+            raise RuntimeError(
+                f"Failed to create /logs/artifacts in agent container "
+                f"(exit {mkdir_res.return_code}): {mkdir_res.stderr or mkdir_res.stdout}"
+            )
         await environment.upload_file(local_pred, "/logs/artifacts/prediction.json")
 
         context.n_input_tokens = result["prompt_tokens"]
@@ -179,6 +202,7 @@ class EnvsimbenchSingleCallAgent(BaseAgent):
             "timeout_sec": result["timeout_sec"],
             "finish_reason": result["finish_reason"],
             "prompt_sha256": result["prompt_sha256"],
+            "request_sha256": result["request_sha256"],
             "elapsed_sec": result["elapsed_sec"],
             "reasoning_tokens": result["reasoning_tokens"],
         }

@@ -4,8 +4,8 @@
 
 This adapter converts **[EnvSimBench](https://github.com/cookieApril/EnvSimBench)** ([arXiv:2605.07247](https://arxiv.org/abs/2605.07247)) into Harbor tasks. EnvSimBench evaluates an LLM's **Environment Simulation Ability** across 400 executor-verified state-transition samples spanning 167 diverse tool environments.
 
-- **Upstream dataset**: [`Louie-CookieApril/EnvSimBench`](https://huggingface.co/datasets/Louie-CookieApril/EnvSimBench) pinned at commit `58314fba466312c8e192cd55674e7f3c39d06acf` (`Benchmark/9.choice_final_combined-167env.json`, SHA-256 `e2d3bb6261f5a73c203c7a6e6f7e414bc7c0034dea8454d960b036217d267b5a`).
-- **Upstream repository**: [`cookieApril/EnvSimBench`](https://github.com/cookieApril/EnvSimBench) (pinned reference commit `efdb7ac4421b42a6b0ca1db69441138426adfbf5`, MIT License).
+- **Upstream dataset**: [`Louie-CookieApril/EnvSimBench`](https://huggingface.co/datasets/Louie-CookieApril/EnvSimBench) pinned at commit `58314fba466312c8e192cd55674e7f3c39d06acf` (`Benchmark/9.choice_final_combined-167env.json`, SHA-256 `e2d3bb6261f5a73c203c7a6e6f7e414bc7c0034dea8454d960b036217d267b5a`, Hugging Face dataset card license: **`cc-by-4.0`**).
+- **Upstream code repository**: [`cookieApril/EnvSimBench`](https://github.com/cookieApril/EnvSimBench) (pinned reference commit `efdb7ac4421b42a6b0ca1db69441138426adfbf5`; README displays an MIT badge, though no standalone `LICENSE` file is committed in the GitHub repo).
 - **Task count**: 400 tasks (`--split full`), plus a deterministic 10% stratified 40-task parity split (`--split parity`, IDs recorded in `scope-task-ids.txt`).
 
 ## What is EnvSimBench?
@@ -19,12 +19,12 @@ Samples are stratified across 10 categories covering failed calls (`first_succes
 
 ## Adapter Features
 
-- **Zero external dependencies**: Pure Python standard-library adapter, verifier, and Scenario-3 single-call parity client (`python:3.12-slim` container, no GPU or external runtime APIs).
-- **Deterministic pinning & offline support**: Downloads from a pinned Hugging Face commit with SHA-256 verification and supports `--data-file` for offline reproduction.
-- **Multi-metric deterministic verifier**: Emits `/logs/verifier/reward.json` containing `config_match`, `feedback_match`, `joint_match`, and `reward` (`joint_match`, requiring both exact post-state equality and feedback match so state-preserving tasks cannot be gamed by omitting feedback).
-- **Separate verifier isolation**: Uses `verifier.environment_mode = "separate"` with explicit artifact collection (`artifacts = ["/logs/artifacts/prediction.json"]`), passing `harbor lint` with 0 warnings/errors and keeping ground truth strictly in `tests/expected.json` and `solution/solve.sh`.
-- **Scenario-3 single-call Harbor parity agent**: `envsimbench.parity_agent:EnvsimbenchSingleCallAgent` (`envsimbench-single-call@0.1.0`) reconstructs the exact upstream `Evaluation/10.eval_model.py` system/user messages from `instruction.md` (120/120 byte-identical `prompt_sha256` verified across all parity runs) and uploads `/logs/artifacts/prediction.json` inside real Harbor Docker trials.
-- **Stratified parity split**: `--split parity` selects 40 deterministic, evenly spaced tasks proportionally mirroring all 10 benchmark strata (`scope-task-ids.txt`).
+- **Zero external dependencies**: Pure Python standard-library adapter, verifier, and Scenario-3 single-call parity client.
+- **Anti-leakage & analytical-only agent container**: `instruction.md` omits benchmark names, paper/dataset identifiers, and evaluation framing. The agent container (`environment/Dockerfile`) uses pinned `alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab` as unprivileged non-root `USER agent` (UID 1000) and **deliberately omits any Python interpreter** (`python`/`python3` absent; `apk add` blocked by non-root permissions), while shipping minimal POSIX/Node prerequisites (`bash`, `ca-certificates`, `curl`, `nodejs`, `npm`, `ripgrep`) for standard CLI agents. Passes `harbor lint --select ALL` with 0 errors and 0 warnings.
+- **Separate hardened verifier container**: Uses `verifier.environment_mode = "separate"` with pinned `python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76` and explicit artifact handoff (`artifacts = ["/logs/artifacts/prediction.json"]`). `tests/grade.py` validates allowlisted change types, bounds list-index expansion (`MAX_LIST_INDEX=1024`, `MAX_LIST_GROWTH=256`), refuses symlinks/non-regular/oversized (`>10 MiB`) files, requires `config_changes` (list) and string `feedback`, and emits `/logs/verifier/reward.json` (`reward = joint_match`, `config_match`, `feedback_match`, `joint_match`). `tests/test.sh` invokes `/usr/local/bin/python3` directly without a blanket exit trap so genuine verifier crashes propagate cleanly without masking as `0.0`.
+- **Deterministic pinning & offline support**: Downloads from a pinned Hugging Face commit with SHA-256 verification, atomic staging, and `--data-file` offline reproduction.
+- **Scenario-3 single-call Harbor parity agent**: `envsimbench.parity_agent:EnvsimbenchSingleCallAgent` (`envsimbench-single-call@0.1.0`, with `MODEL_CONNECTION` supporting explicit `base_url` overrides) reconstructs exact upstream `Evaluation/10.eval_model.py` system/user messages from `instruction.md` (120/120 byte-identical `prompt_sha256` verified) and uploads `/logs/artifacts/prediction.json`.
+- **Stratified parity split & configurable network policy**: `--split parity` selects 40 deterministic tasks proportionally mirroring all 10 strata (`scope-task-ids.txt`); `--network-mode {public,no-network}` defaults to `public` for cross-platform Docker compatibility (including WSL2 kernels lacking `CONFIG_NFT_FIB_INET`) and supports `no-network` on Linux/cloud backends with Harbor egress control.
 
 ## Generated Task Structure
 
@@ -54,15 +54,20 @@ Each task uses a stable registry-safe name `envsimbench/envsimbench-{idx:03d}` (
 harbor run -d envsimbench/envsimbench -a <agent> -m <model>
 ```
 
-### Local Oracle & Agent Verification
+### Local Oracle, NOP, & Agent Verification
 
 ```bash
-# Run Oracle verification using the reference config
+# Run full 400-task Oracle verification using the reference config
 harbor run -c src/envsimbench/run_envsimbench.yaml
 
 # Or run directly against a generated local directory
 harbor run -p datasets/envsimbench -a oracle
 harbor run -p datasets/envsimbench -a nop
+
+# Run with a standard CLI agent (generalization evaluation)
+harbor run -p datasets/envsimbench-parity \
+  -a codex -m openai/gpt-5.4-mini-2026-03-17 \
+  --ak reasoning_effort=low --ak web_search=disabled
 
 # Run with the Scenario-3 single-call parity agent
 PYTHONPATH=src/envsimbench/src harbor run \
@@ -72,6 +77,12 @@ PYTHONPATH=src/envsimbench/src harbor run \
   --ak reasoning_effort=low \
   --ak max_completion_tokens=16384
 ```
+
+### Oracle & NOP Verification Summary
+
+- **Full 400/400 Live Harbor 0.32.0 Docker Oracle**: **400/400 = `1.000`** across all 4 metrics (`config_match`, `feedback_match`, `joint_match`, `reward`), **0 exceptions** (`58m 38s`): [Harbor Hub 400/400 Oracle](https://hub.harborframework.com/jobs/0b6eade5-8a7c-4ed8-9859-4e1e0befeaf1).
+- **Offline 400/400 Grader Verification**: **400/400 Oracle = 100%**, **400/400 NOP = 0%**.
+- **Live Harbor 0.32.0 Docker NOP Verification**: **5/5 edge-case NOP = `0.000`** (`0` exceptions, [Harbor Hub NOP](https://hub.harborframework.com/jobs/b0e5c644-d1e6-4182-aa12-2548cd28c7a0)), plus 1-task live Alpine/hardened NOP smoke (`0.000`, `0` exceptions).
 
 ## Usage: Create Task Directories
 
@@ -86,6 +97,9 @@ uv run envsimbench --output-dir ../../datasets/envsimbench --overwrite
 # Generate only the 40-task (10%) stratified parity split
 uv run envsimbench --split parity --output-dir ../../datasets/envsimbench-parity --overwrite
 
+# Generate with no-network agent/verifier policy (for Linux/cloud hosts with nft_fib egress control)
+uv run envsimbench --network-mode no-network --output-dir ../../datasets/envsimbench-offline --overwrite
+
 # Generate a small subset or specific task IDs
 uv run envsimbench --output-dir ../../datasets/envsimbench-sample --limit 5 --overwrite
 uv run envsimbench --output-dir ../../datasets/envsimbench-debug --task-ids envsimbench-000 envsimbench-106 --overwrite
@@ -93,7 +107,9 @@ uv run envsimbench --output-dir ../../datasets/envsimbench-debug --task-ids envs
 
 ## Comparison with Original Benchmark (Parity)
 
-Parity was evaluated on the deterministic **40-task (10%) stratified parity split** (`scope-task-ids.txt`, mirroring all 10 official strata) using `envsimbench-single-call@0.1.0` with pinned `gpt-5.4-mini-2026-03-17` (`reasoning_effort=low`, `max_completion_tokens=16384`, returned verbatim on 240/240 calls) across **3 symmetric runs per side** after an initial 10-task symmetric sanity check (10/10 prompt SHA-256 identity, 10/10 cross-scorer agreement). All run-score ranges overlap on every metric, with **120/120 byte-identical `prompt_sha256`**, **120/120 cross-scorer agreement**, and **0/120 Harbor exceptions**.
+Parity was evaluated on the deterministic **40-task (10%) stratified parity split** (`scope-task-ids.txt`, mirroring all 10 official strata) using `envsimbench-single-call@0.1.0` with pinned `gpt-5.4-mini-2026-03-17` (`reasoning_effort=low`, `max_completion_tokens=16384`, returned verbatim on 240/240 calls with `finish_reason="stop"`) across **3 symmetric runs per side** after a 10-task symmetric sanity check (10/10 prompt SHA-256 identity, 10/10 cross-scorer agreement). The Original arm reproduces upstream `Evaluation/10.eval_model.py` prompts byte-for-byte via our parity fork ([`hansontang/EnvSimBench@81c01b8`](https://github.com/hansontang/EnvSimBench/tree/parity)) and `local_checks/run_parity.py`. All run-score ranges overlap on every metric, with **120/120 byte-identical `prompt_sha256`**, **120/120 cross-scorer agreement**, and **0/120 Harbor exceptions**.
+
+### Primary Comparison (Symmetrically Corrected Verifier; 400/400 Oracle = 100%)
 
 | Agent | Model | Metric | Number of Runs | Dataset Size | Original Performance | Harbor Performance |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -106,12 +122,33 @@ Per-run raw scores (`mean ± sample SEM` recomputed directly from raw runs):
 - **Feedback Match (%)**: Original `[62.5, 77.5, 77.5]` vs Harbor `[65.0, 72.5, 67.5]` (ranges overlap: `[65.0, 72.5] ⊂ [62.5, 77.5]`)
 - **Joint Match (%)**: Original `[47.5, 55.0, 50.0]` vs Harbor `[42.5, 47.5, 47.5]` (ranges overlap: `47.5 >= 47.5`)
 
+### Unmodified Upstream Baseline Re-scoring (`Evaluation/10.eval_model.py:422-436`)
+
+Re-scoring the exact same 120 Original and 120 Harbor archived completions using unmodified upstream `Evaluation/10.eval_model.py` (which fails all 55/400 deleted-key samples including 7 in the parity split, shifting Original Config Match by `-14.17` pp and Joint Match by `-11.67` pp with 0 spurious-mutation escapes) also yields overlapping ranges on all three metrics:
+
+| Metric | Original (Unmodified Upstream, mean ± SEM) | Harbor (Unmodified Upstream, mean ± SEM) | Original Runs | Harbor Runs | Overlap |
+| --- | --- | --- | --- | --- | --- |
+| Config Match (%) | 45.00 ± 0.00 | 44.17 ± 0.83 | `[45.0, 45.0, 45.0]` | `[45.0, 45.0, 42.5]` | Yes |
+| Feedback Match (%) | 72.50 ± 5.00 | 68.33 ± 2.20 | `[62.5, 77.5, 77.5]` | `[65.0, 72.5, 67.5]` | Yes |
+| Joint Match (%) | 39.17 ± 0.83 | 36.67 ± 3.00 | `[37.5, 40.0, 40.0]` | `[35.0, 42.5, 32.5]` | Yes |
+
+### Standard CLI Agent Generalization Evaluation (`codex@0.180.0`)
+
+Because parity uses a Scenario-3 custom single-call agent, we separately verified end-to-end generalization with a stock CLI agent inside the Python-free non-root Alpine container (`codex@0.180.0` + `openai/gpt-5.4-mini-2026-03-17`, `reasoning_effort=low`, `web_search=disabled`) across 10 stratified tasks (1 per official category):
+
+| Agent | Model | Dataset Size | Exceptions | Config Match (%) | Feedback Match (%) | Joint Match / Reward (%) | Cost (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| codex@0.180.0 | gpt-5.4-mini-2026-03-17 | 10 (1 per stratum) | 0 | 50.0 | 50.0 | 40.0 | $0.16 |
+
+Trajectory audit across all 10 trials confirmed **0 external benchmark/URL lookups** and **0 Python executions** (`368,622` input tokens [`210,048` cached], `4,804` output tokens; public job: [Harbor Hub Codex 10-Task](https://hub.harborframework.com/jobs/471ba1f0-9c5b-40f8-af0e-eb2093925c73)).
+
 Links:
 - **Original Benchmark Repository**: https://github.com/cookieApril/EnvSimBench
+- **Original Parity Fork**: https://github.com/hansontang/EnvSimBench/tree/parity (commit `81c01b88b93b0722c0b7f6900a710d12824b86ce`)
 - **Adapter PR**: https://github.com/harbor-index/adapters/pull/176
 - **Dataset PR**: https://github.com/harbor-framework/harbor-datasets/pull/430
-- **Parity Results Archive**: https://github.com/hansontang/envsimbench-parity-experiments/tree/2b410e5320a10944469bb99eb689d3e0b08d10e6/adapters/envsimbench
-- **Public Harbor Hub Jobs**: [40/40 Oracle](https://hub.harborframework.com/jobs/d4065a95-52c9-4cd4-b02b-e9ed59355941) · [Parity Round 1](https://hub.harborframework.com/jobs/172186fb-26fc-4670-a4bb-65aff8d0e69e) · [Parity Round 2](https://hub.harborframework.com/jobs/4a64074f-aa5f-4c8a-8c2d-707f91dc2961) · [Parity Round 3](https://hub.harborframework.com/jobs/aa54a510-3bd7-4d76-91ad-f90fec4fdfd0)
+- **Parity Results Archive (Harbor-managed HF overflow dataset)**: https://huggingface.co/datasets/harbor-index/parity-experiments-1/discussions/22
+- **Public Harbor Hub Jobs**: [400/400 Live Oracle](https://hub.harborframework.com/jobs/0b6eade5-8a7c-4ed8-9859-4e1e0befeaf1) · [Codex 10-Task Generalization](https://hub.harborframework.com/jobs/471ba1f0-9c5b-40f8-af0e-eb2093925c73) · [Parity Round 1](https://hub.harborframework.com/jobs/172186fb-26fc-4670-a4bb-65aff8d0e69e) · [Parity Round 2](https://hub.harborframework.com/jobs/4a64074f-aa5f-4c8a-8c2d-707f91dc2961) · [Parity Round 3](https://hub.harborframework.com/jobs/aa54a510-3bd7-4d76-91ad-f90fec4fdfd0)
 
 Reproduction steps (Original + Harbor symmetric parity):
 
@@ -133,20 +170,21 @@ for r in 1 2 3; do
     --mode round --round-idx "$r" --model gpt-5.4-mini-2026-03-17 --reasoning-effort low
 done
 
-# 4. Compute mean +/- sample SEM, overlap, and token/cost summary
+# 4. Recompute corrected + unmodified upstream summaries, overlap, and cost
 python src/envsimbench/local_checks/run_parity.py \
   --mode summarize --model gpt-5.4-mini-2026-03-17
 ```
 
 ## Notes & Caveats
 
-- **Upstream verifier bug fixes applied symmetrically on both parity arms**:
-  1. **Deleted-key verification bug (55/400 samples)**: Upstream `Evaluation/10.eval_model.py` correctly deletes keys inside `apply_change(..., "delete")`, but its subsequent verification loop (`for k in parts: if isinstance(cur, dict) and k in cur:`) fails whenever `a["type"] == "removed"` because the key was properly deleted. Our verifier instead checks full post-state equality `pred_cfg == cfg_after`, which properly validates additions, modifications, and deletions while also rejecting spurious extra changes.
-  2. **Dotted dictionary keys (2/400 samples)**: Samples `envsimbench-122` (`translations["terms.of.service"]`) and `envsimbench-173` (`technical_indicators["7203.T"]`, `trend_analysis_results["7203.T"]`) contain literal `.` characters in dictionary keys. Our grader supports both list-of-key paths (already supported in upstream `apply_change`) and greedy matching of dotted string paths against existing dictionary keys.
-  - Both fixes yield 400/400 (100%) Oracle pass rate on both `config_match` and `feedback_match` and are applied identically on both Original and Harbor parity arms.
-- **Reward definition**: `/logs/verifier/reward.json` reports `config_match`, `feedback_match`, `joint_match`, and `reward = joint_match` so that agents cannot earn full reward on the 100 state-preserving tasks simply by outputting `config_changes: []` without predicting `feedback`.
-- **Parity subset & model**: Parity ran on the 40-task (10%) deterministic stratified split (`scope-task-ids.txt`) using self-funded OpenAI `gpt-5.4-mini-2026-03-17` (`reasoning_effort=low`, total 2,114,616 prompt tokens [1,420,928 cached] + 70,462 completion tokens across 240 calls, ~$0.94 USD + ~$0.05 sanity check = ~$1.00 USD). Raw parity artifacts are archived publicly on GitHub (`hansontang/envsimbench-parity-experiments`) alongside public Harbor Hub job links for all three rounds because `harborframework/parity-experiments` exceeded Hugging Face's 1,000,000-file repository limit.
-- **Analytical simulation rule**: Instructions explicitly direct agents not to execute `env_code` and instead simulate transitions analytically, matching EnvSimBench's intended task definition.
+- **Upstream verifier bug fixes & parser hardening applied symmetrically on both parity arms**:
+  1. **Deleted-key verification bug (55/400 samples)**: Upstream `Evaluation/10.eval_model.py` deletes keys inside `apply_change(..., "delete")`, then fails its verification loop (`for k in parts: if isinstance(cur, dict) and k in cur:`) on every `removed` entry (55/400 Oracle failures). Our verifier checks full post-state equality `pred_cfg == cfg_after`, properly validating additions, modifications, and deletions while rejecting spurious mutations.
+  2. **Dotted dictionary keys (2/400 samples)**: Samples `envsimbench-122` (`translations["terms.of.service"]`) and `envsimbench-173` (`technical_indicators["7203.T"]`, `trend_analysis_results["7203.T"]`) contain literal `.` characters in dictionary keys. Our grader supports list-of-keys paths and greedy dotted-string matching against existing keys. Note: `parity_client.build_upstream_messages()` mirrors upstream's prompt verbatim without list-path guidance, so on full-400 single-call runs a model outputting `"translations.terms.of.service"` for the newly added key in `envsimbench-122` (outside the 40-task parity split) would not match; `instruction.md` documents list-of-keys paths explicitly for general agents.
+  3. **Symmetric parser & validation hardening**: Beyond the two bug fixes above, both `grading.py` and `tests/grade.py` attempt direct `json.loads` before fenced-block or outermost `{...}` extraction, allowlist change types (`add`, `modify`, `update`, `set`, `delete`, `remove`, `removed`), reject non-string or unknown types, bound list-index expansion (`MAX_LIST_INDEX=1024`, `MAX_LIST_GROWTH=256`), avoid creating phantom parent dicts on deletion, fail when any `apply_change` returns `False`, require an explicit `config_changes` list, and require string-typed `feedback`. Re-grading all 240 archived parity completions under these strict checks produced 0 score changes relative to the initial parity runs.
+- **Reward definition**: `/logs/verifier/reward.json` reports `config_match`, `feedback_match`, `joint_match`, and `reward = joint_match` so agents cannot earn full reward on the 100 state-preserving tasks simply by outputting `config_changes: []` without predicting `feedback`.
+- **Analytical simulation & network policy**: The agent container omits Python completely (`alpine:3.21` + non-root `USER agent`, blocking `apk add`), preventing shell-capable CLI agents from executing `env_code`. `task.toml` defaults to `network_mode = "public"` so standard CLI agents work across all Docker hosts (including WSL2 kernels lacking `CONFIG_NFT_FIB_INET`); pass `--network-mode no-network` on Linux/cloud hosts with Harbor egress control.
+- **Licensing**: The Hugging Face dataset `Louie-CookieApril/EnvSimBench` declares `cc-by-4.0`; the upstream GitHub repo `cookieApril/EnvSimBench` displays an MIT badge in its README without a standalone `LICENSE` file.
+- **Parity subset & cost**: Parity ran on the 40-task (10%) deterministic stratified split (`scope-task-ids.txt`) using self-funded OpenAI `gpt-5.4-mini-2026-03-17` (`reasoning_effort=low`, `2,114,616` prompt tokens [`1,420,928` cached] + `70,462` completion tokens across 240 calls, ~$0.94 + ~$0.05 sanity + ~$0.16 Codex generalization = ~$1.16 USD total). All sanitized artifacts (including all 120 Original and all 120 Harbor raw completions, 400/400 live Docker Oracle results, and 10-task Codex generalization results) are submitted to Harbor's overflow dataset `harbor-index/parity-experiments-1` (#22) because `harborframework/parity-experiments` hit Hugging Face's 1,000,000-file repository cap.
 
 ## Installation / Prerequisites
 
@@ -158,7 +196,8 @@ python src/envsimbench/local_checks/run_parity.py \
 
 - **Dataset download timeout or offline environment**: Download `Benchmark/9.choice_final_combined-167env.json` from `Louie-CookieApril/EnvSimBench` manually and pass `--data-file /path/to/9.choice_final_combined-167env.json`.
 - **Transient Docker Hub 502 errors during image builds**: Pass `--max-retries 3` to `harbor run` (already enabled in `local_checks/run_parity.py`) or resume with `harbor job resume -p <job-dir> -f RuntimeError`.
-- **Windows line endings**: The adapter explicitly writes all generated `.sh` scripts and `Dockerfile`s with Unix LF (`\n`) endings so Linux Docker containers execute cleanly from Windows hosts.
+- **Running with `--network-mode no-network` on Windows Docker Desktop (WSL2)**: WSL2's default kernel lacks `CONFIG_NFT_FIB_INET`, so Harbor's Docker egress sidecar requires Linux hosts with `nft_fib` support; use the default `--network-mode public` on WSL2.
+- **Windows line endings**: The adapter writes all generated `.sh` scripts and `Dockerfile`s with Unix LF (`\n`) endings so Linux Docker containers execute cleanly from Windows hosts.
 
 ## Citation
 

@@ -22,6 +22,9 @@ _INSTRUCTION_RE = re.compile(
     r"### Tool call\n\n```\n(?P<call_str>[\s\S]*?)\n```",
 )
 
+# HTTP status codes that are deterministic client/auth errors and should fail fast.
+_NON_RETRYABLE_HTTP_CODES = frozenset({400, 401, 403, 404, 422})
+
 
 def build_upstream_messages(
     env_code: str,
@@ -47,7 +50,9 @@ def build_upstream_messages(
     ]
 
 
-def extract_upstream_messages_from_instruction(instruction: str) -> list[dict[str, str]]:
+def extract_upstream_messages_from_instruction(
+    instruction: str,
+) -> list[dict[str, str]]:
     """Recover exact upstream system/user messages from Harbor's instruction.md."""
     text = instruction.replace("\r\n", "\n")
     m = _INSTRUCTION_RE.search(text)
@@ -69,6 +74,12 @@ def messages_sha256(messages: list[dict[str, str]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def request_sha256(payload: dict[str, Any]) -> str:
+    """Deterministic SHA-256 over the full effective API request payload."""
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def call_single_completion(
     *,
     messages: list[dict[str, str]],
@@ -76,12 +87,16 @@ def call_single_completion(
     reasoning_effort: str | None = None,
     temperature: float | None = None,
     max_completion_tokens: int = 16384,
-    timeout_sec: float = 180.0,
-    max_retries: int = 5,
+    timeout_sec: float = 90.0,
+    max_retries: int = 3,
     base_url: str | None = None,
     api_key: str | None = None,
 ) -> dict[str, Any]:
-    """Execute one single-turn OpenAI-compatible chat completion."""
+    """Execute one single-turn OpenAI-compatible chat completion.
+
+    Default retry budget (3 attempts x 90 s + <= 6 s backoff) fits safely within
+    the 300 s `[agent].timeout_sec` configured in task.toml.
+    """
     resolved_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not resolved_key:
         raise RuntimeError("OPENAI_API_KEY is required for EnvSimBench parity runs")
@@ -109,6 +124,7 @@ def call_single_completion(
     }
 
     prompt_hash = messages_sha256(messages)
+    req_hash = request_sha256(payload)
     last_exc: Exception | None = None
 
     for attempt in range(1, max_retries + 1):
@@ -132,9 +148,13 @@ def call_single_completion(
             ct_details = usage.get("completion_tokens_details") or {}
             reasoning_tokens = int(ct_details.get("reasoning_tokens") or 0)
 
+            returned_model = data.get("model")
+            if not isinstance(returned_model, str) or not returned_model.strip():
+                returned_model = "unknown"
+
             return {
                 "requested_model": model,
-                "returned_model": data.get("model", model),
+                "returned_model": returned_model,
                 "reasoning_effort": reasoning_effort,
                 "temperature": temperature,
                 "max_completion_tokens": max_completion_tokens,
@@ -147,22 +167,29 @@ def call_single_completion(
                 "reasoning_tokens": reasoning_tokens,
                 "elapsed_sec": round(elapsed, 3),
                 "prompt_sha256": prompt_hash,
+                "request_sha256": req_hash,
             }
         except urllib.error.HTTPError as exc:
             err_body = ""
             try:
                 err_body = exc.read().decode("utf-8", errors="replace")[:400]
-            except Exception:
-                pass
+            except OSError:
+                err_body = ""
             last_exc = RuntimeError(f"HTTP {exc.code}: {err_body}")
-            if exc.code in (400, 401, 403, 404):
+            if exc.code in _NON_RETRYABLE_HTTP_CODES:
                 break
             if attempt < max_retries:
-                time.sleep(min(2**attempt, 20))
-        except Exception as exc:  # noqa: BLE001
+                time.sleep(min(2**attempt, 10))
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            KeyError,
+        ) as exc:
             last_exc = exc
             if attempt < max_retries:
-                time.sleep(min(2**attempt, 20))
+                time.sleep(min(2**attempt, 10))
 
     raise RuntimeError(
         f"API completion failed after {max_retries} attempts: {last_exc}"

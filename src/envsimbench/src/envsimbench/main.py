@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .adapter import ADAPTER_ROOT, EnvsimbenchAdapter, select_stratified_parity_ids
+from .adapter import (
+    EnvsimbenchAdapter,
+    find_adapter_root,
+    select_stratified_parity_ids,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,6 +53,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local path to 9.choice_final_combined-167env.json (SHA-256 verified).",
     )
     parser.add_argument(
+        "--network-mode",
+        choices=("public", "no-network"),
+        default="public",
+        help=(
+            "Network policy for [agent] and [verifier.environment]. "
+            "Defaults to 'public' for cross-platform Docker compatibility "
+            "(including WSL2 kernels lacking CONFIG_NFT_FIB_INET); pass "
+            "'no-network' on Linux/cloud hosts with Harbor egress control."
+        ),
+    )
+    parser.add_argument(
         "--write-parity-scope",
         action="store_true",
         help="Regenerate scope-task-ids.txt with the deterministic 40-task parity split.",
@@ -67,13 +82,17 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit,
         overwrite=args.overwrite,
         task_ids=args.task_ids,
+        network_mode=args.network_mode,
     )
 
     if args.write_parity_scope:
         parity_ids = select_stratified_parity_ids(adapter.records)
-        scope_path = ADAPTER_ROOT / "scope-task-ids.txt"
+        adapter_root = find_adapter_root() or Path.cwd()
+        scope_path = adapter_root / "scope-task-ids.txt"
         with scope_path.open("w", encoding="utf-8", newline="\n") as f:
-            f.write("# Deterministic 40-task (10%) stratified parity split for EnvSimBench\n")
+            f.write(
+                "# Deterministic 40-task (10%) stratified parity split for EnvSimBench\n"
+            )
             for tid in parity_ids:
                 f.write(f"{tid}\n")
         print(f"Wrote {len(parity_ids)} parity task IDs to {scope_path}")
