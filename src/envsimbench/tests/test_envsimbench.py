@@ -140,6 +140,72 @@ class TestGradingHardening(unittest.TestCase):
         self.assertEqual(res["feedback_match"], 1.0)
         self.assertEqual(res["joint_match"], 0.0)
 
+    def test_upstream_unmodified_treats_removed_as_deletion(self) -> None:
+        before = {"keep": 1, "drop_me": 2}
+        after = {"keep": 1}
+        for ctype in ("delete", "removed"):
+            pred = json.dumps(
+                {
+                    "feedback": "ok",
+                    "config_changes": [{"type": ctype, "path": "drop_me"}],
+                }
+            )
+            res = grade_prediction_upstream_unmodified(
+                pred, before, after, {"content": "ok"}
+            )
+            # Upstream Evaluation/10.eval_model.py deletes on both 'delete' and
+            # 'removed', then fails its key-presence check on removed keys.
+            self.assertEqual(res["config_match"], 0.0)
+            self.assertEqual(res["joint_match"], 0.0)
+
+    def test_missing_value_on_mutation_is_not_coerced_to_null(self) -> None:
+        before = {"checkout_timestamp": "2025-01-01"}
+        after = {"checkout_timestamp": None}
+        missing_val = json.dumps(
+            {
+                "feedback": "ok",
+                "config_changes": [{"type": "modify", "path": "checkout_timestamp"}],
+            }
+        )
+        explicit_null = json.dumps(
+            {
+                "feedback": "ok",
+                "config_changes": [
+                    {"type": "modify", "path": "checkout_timestamp", "value": None}
+                ],
+            }
+        )
+        self.assertEqual(
+            grade_prediction(missing_val, before, after, {"content": "ok"})["reward"],
+            0.0,
+        )
+        self.assertEqual(
+            grade_prediction(explicit_null, before, after, {"content": "ok"})["reward"],
+            1.0,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            exp_p = t / "expected.json"
+            exp_p.write_text(
+                json.dumps(
+                    {
+                        "task_id": "test-null",
+                        "category": "second_simple_1",
+                        "config_before": before,
+                        "config_after": after,
+                        "observation": {"content": "ok"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            p_missing = t / "missing.json"
+            p_missing.write_text(missing_val, encoding="utf-8")
+            p_null = t / "null.json"
+            p_null.write_text(explicit_null, encoding="utf-8")
+            self.assertEqual(self.tpl_grade.grade(p_missing, exp_p)[0]["reward"], 0.0)
+            self.assertEqual(self.tpl_grade.grade(p_null, exp_p)[0]["reward"], 1.0)
+
     def test_dotted_keys_and_deleted_keys_roundtrip(self) -> None:
         before = {
             "translations": {"hello": "hi"},

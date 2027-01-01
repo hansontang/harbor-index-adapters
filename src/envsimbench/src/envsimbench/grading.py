@@ -440,6 +440,14 @@ def grade_prediction(
             break
         ctype = ch.get("type")
         path = ch.get("path")
+        if (
+            isinstance(ctype, str)
+            and ctype.strip().lower() in VALID_MUTATION_TYPES
+            and "value" not in ch
+            and "after" not in ch
+        ):
+            all_applied = False
+            break
         val = ch.get("value") if "value" in ch else ch.get("after")
         if not apply_change(pred_cfg, path, val, ctype):
             all_applied = False
@@ -519,9 +527,8 @@ def grade_prediction_upstream_unmodified(
                 continue
             last = parts[-1]
             ctype = ch.get("type")
-            ctype_s = ctype.lower() if isinstance(ctype, str) else ""
             val = ch.get("value") if "value" in ch else ch.get("after")
-            if ctype_s == "delete":
+            if ctype in ("delete", "removed"):
                 if isinstance(cur, dict) and last in cur:
                     del cur[last]
                 elif isinstance(cur, list):
