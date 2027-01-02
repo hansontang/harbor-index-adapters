@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import urllib.request
@@ -16,6 +17,7 @@ from .grading import (
     action_to_call,
     build_oracle_changes,
     classify_step,
+    diff_dicts,
     difficulty_for_category,
 )
 
@@ -46,6 +48,15 @@ PARITY_STRATA_QUOTAS: dict[str, int] = {
 }
 
 VALID_NETWORK_MODES: frozenset[str] = frozenset({"public", "no-network"})
+
+_FLOAT_STRING_RE = re.compile(r"^-?\d+\.\d+$")
+_ISO_OR_TIME_RE = re.compile(
+    r"20\d{2}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?|\d{2}:\d{2}:\d{2}"
+)
+_UUID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+)
+_UNIX_EPOCH_RE = re.compile(r"\b1[67]\d{8}(?:\.\d+)?\b")
 
 TEMPLATE_DIR = Path(__file__).parent / "task-template"
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "harbor-envsimbench"
@@ -133,6 +144,47 @@ def ensure_dataset_file(data_file: Path | None = None) -> Path:
     return cached
 
 
+def _iter_strings(obj: Any):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _iter_strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _iter_strings(v)
+
+
+def has_stringified_float(obj: Any) -> bool:
+    """Return True if a nested JSON structure contains float-formatted strings (e.g. '129.99')."""
+    return any(_FLOAT_STRING_RE.match(s) for s in _iter_strings(obj))
+
+
+def has_unprompted_nondeterministic_ref(
+    env_code: str,
+    config_before: dict[str, Any],
+    config_after: dict[str, Any],
+    call_str: str,
+) -> bool:
+    """Return True if config_after introduces wall-clock timestamps or UUIDs absent from the prompt."""
+    prompt_blob = (
+        f"{env_code}\n{json.dumps(config_before, ensure_ascii=False)}\n{call_str}"
+    )
+    for ch in diff_dicts(config_before, config_after):
+        if ch["type"] == "removed":
+            continue
+        for s in _iter_strings(ch["after"]):
+            if s in prompt_blob:
+                continue
+            if (
+                _ISO_OR_TIME_RE.search(s)
+                or _UUID_RE.search(s)
+                or _UNIX_EPOCH_RE.search(s)
+            ):
+                return True
+    return False
+
+
 def _extract_step(sample: dict[str, Any]) -> dict[str, Any]:
     sd = sample["step_detail"]
     cc = (sd.get("config_change") or {}).get("change_count")
@@ -211,6 +263,7 @@ class EnvsimbenchAdapter:
             difficulty = difficulty_for_category(category)
             task_info = sample.get("task_info") or {}
             task_id = f"envsimbench-{idx:03d}"
+            call_str = action_to_call(step["action"])
             records.append(
                 {
                     "index": idx,
@@ -225,8 +278,19 @@ class EnvsimbenchAdapter:
                     "config_before": step["config_before"],
                     "config_after": step["config_after"],
                     "action": step["action"],
-                    "call_str": action_to_call(step["action"]),
+                    "call_str": call_str,
                     "observation": step["observation"],
+                    "has_stringified_float_action": has_stringified_float(
+                        step["action"]
+                    ),
+                    "has_unprompted_nondeterministic_ref": (
+                        has_unprompted_nondeterministic_ref(
+                            step["env_code"],
+                            step["config_before"],
+                            step["config_after"],
+                            call_str,
+                        )
+                    ),
                 }
             )
         self.records = records
@@ -296,6 +360,14 @@ class EnvsimbenchAdapter:
                 .replace("{category_tag}", rec["category"])
                 .replace("{env_id}", rec["env_id"])
                 .replace("{source_task_id}", rec["source_task_id"])
+                .replace(
+                    "{has_stringified_float_action}",
+                    "true" if rec["has_stringified_float_action"] else "false",
+                )
+                .replace(
+                    "{has_unprompted_nondeterministic_ref}",
+                    "true" if rec["has_unprompted_nondeterministic_ref"] else "false",
+                )
                 .replace("{agent_network_mode}", agent_net)
                 .replace("{env_network_mode}", env_net)
                 .replace("{verifier_network_mode}", verifier_net)

@@ -10,7 +10,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from envsimbench.adapter import EnvsimbenchAdapter
+from envsimbench.adapter import (
+    EnvsimbenchAdapter,
+    has_stringified_float,
+    has_unprompted_nondeterministic_ref,
+)
 from envsimbench.grading import (
     apply_change,
     build_oracle_changes,
@@ -341,6 +345,37 @@ class TestPromptAndAdapterHygiene(unittest.TestCase):
                 )
             resolved = [r["task_id"] for r in adapter._resolve_target_records()]
             self.assertEqual(resolved, ["envsimbench-002", "envsimbench-000"])
+
+    def test_upstream_quirk_metadata_flags(self) -> None:
+        self.assertTrue(
+            has_stringified_float(
+                {"name": "bulk_import_products", "arguments": {"price": "129.99"}}
+            )
+        )
+        self.assertFalse(
+            has_stringified_float(
+                {
+                    "name": "bulk_import_products",
+                    "arguments": {"price": 129.99, "id": "P1"},
+                }
+            )
+        )
+        self.assertTrue(
+            has_unprompted_nondeterministic_ref(
+                "import time\ncompleted_at = str(time.time())",
+                {"tasks": {"T-002": {"completed_at": None}}},
+                {"tasks": {"T-002": {"completed_at": "1774080132.6552002"}}},
+                'complete_task({"task_id": "T-002"})',
+            )
+        )
+        self.assertFalse(
+            has_unprompted_nondeterministic_ref(
+                "def noop(): pass",
+                {"tasks": {"T-002": {"status": "open"}}},
+                {"tasks": {"T-002": {"status": "done"}}},
+                'close_task({"task_id": "T-002"})',
+            )
+        )
 
 
 class TestParityAgentConnectionSpec(unittest.TestCase):

@@ -21,6 +21,8 @@ category = "environment-simulation"
 tags = ["environment-simulation", "state-transition", "tool-use", "{category_tag}"]
 env_id = "{env_id}"
 source_task_id = "{source_task_id}"
+has_stringified_float_action = {has_stringified_float_action}
+has_unprompted_nondeterministic_ref = {has_unprompted_nondeterministic_ref}
 
 [agent]
 timeout_sec = 300.0
