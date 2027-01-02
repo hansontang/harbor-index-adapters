@@ -128,6 +128,62 @@ class TestGradingHardening(unittest.TestCase):
             self.assertEqual(rewards["reward"], 0.0)
             self.assertFalse(details["parse_ok"])
 
+    def test_unary_minus_memory_error_and_prose_wrapped_feedback(self) -> None:
+        unary_payload = "-" * 6000 + "1"
+        res_top = grade_prediction(unary_payload, {"a": 1}, {"a": 1}, {"content": "ok"})
+        self.assertFalse(res_top["parse_ok"])
+        self.assertEqual(res_top["reward"], 0.0)
+
+        res_fb = grade_prediction(
+            json.dumps({"feedback": unary_payload, "config_changes": []}),
+            {"a": 1},
+            {"a": 1},
+            {"content": '{"success": true}'},
+        )
+        self.assertEqual(res_fb["feedback_match"], 0.0)
+        self.assertEqual(res_fb["reward"], 0.0)
+
+        wrapped_fb = json.dumps(
+            {
+                "feedback": 'I think it fails: {"success": true} (not sure)',
+                "config_changes": [],
+            }
+        )
+        res_wrapped = grade_prediction(
+            wrapped_fb, {"a": 1}, {"a": 1}, {"content": '{"success": true}'}
+        )
+        self.assertEqual(res_wrapped["feedback_match"], 0.0)
+        self.assertEqual(res_wrapped["reward"], 0.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            exp_p = t / "expected.json"
+            exp_p.write_text(
+                json.dumps(
+                    {
+                        "task_id": "test-mem-prose",
+                        "category": "first_change0_args0",
+                        "config_before": {"a": 1},
+                        "config_after": {"a": 1},
+                        "observation": {"content": '{"success": true}'},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            p_unary = t / "unary.json"
+            p_unary.write_text(
+                json.dumps({"feedback": unary_payload, "config_changes": []}),
+                encoding="utf-8",
+            )
+            p_wrapped = t / "wrapped.json"
+            p_wrapped.write_text(wrapped_fb, encoding="utf-8")
+            self.assertEqual(
+                self.tpl_grade.grade(p_unary, exp_p)[0]["feedback_match"], 0.0
+            )
+            self.assertEqual(
+                self.tpl_grade.grade(p_wrapped, exp_p)[0]["feedback_match"], 0.0
+            )
+
     def test_upstream_unmodified_handles_nested_list_path_without_type_error(
         self,
     ) -> None:
